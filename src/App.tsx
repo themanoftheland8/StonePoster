@@ -344,9 +344,9 @@ export default function App() {
     };
   }, [user?.uid]);
 
-  // Mobile Responsiveness Helper: Auto-scroll to phone simulator preview when a draft is active
+  // Mobile Responsiveness Helper: Auto-scroll to preview only when a different draft becomes active
   useEffect(() => {
-    if (activePost && typeof window !== 'undefined' && window.innerWidth < 1024) {
+    if (activePost?.id && typeof window !== 'undefined' && window.innerWidth < 1024) {
       const element = document.getElementById('phone-simulator');
       if (element) {
         setTimeout(() => {
@@ -354,7 +354,7 @@ export default function App() {
         }, 150);
       }
     }
-  }, [activePost]);
+  }, [activePost?.id]);
 
   // Update Countdown Timer for Scheduled post
   useEffect(() => {
@@ -1576,10 +1576,7 @@ export default function App() {
                           </div>
                           <textarea
                             value={editedCaption}
-                            onChange={(e) => {
-                              setEditedCaption(e.target.value);
-                              handleSelectCaption(e.target.value);
-                            }}
+                            onChange={(e) => setEditedCaption(e.target.value)}
                             rows={3}
                             className="w-full bg-black/40 border border-white/10 focus:border-white/30 text-zinc-100 text-sm rounded-xl px-3.5 py-2.5 outline-none resize-none transition placeholder:text-zinc-600 leading-relaxed"
                             placeholder="Write or refine your caption..."

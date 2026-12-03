@@ -232,7 +232,11 @@ async function sendWebPushToUser(
               auth: data.keys.auth,
             },
           },
-          serialized
+          serialized,
+          {
+            urgency: 'high',
+            TTL: 86400,
+          }
         );
         sent++;
       } catch (err: any) {
@@ -681,14 +685,32 @@ async function pollDriveAndDraftForUser(
     .get();
 
   if (!pendingSnap.empty) {
+    const pendingDoc = pendingSnap.docs[0];
+    const pendingData = pendingDoc.data();
     const nextTime = getNextScheduledTimeMs(config.minIntervalHours, config.maxIntervalHours);
     await userRef.set({ nextPostTime: nextTime, updatedAt: Date.now() }, { merge: true });
+
+    let pushResult = { sent: 0, failed: 0, cleanedUp: 0 };
+    if (config.pushNotificationsEnabled !== false) {
+      try {
+        pushResult = await sendWebPushToUser(uid, {
+          title: 'Draft Waiting for Review',
+          body: `"${pendingData.fileName || 'Your draft'}" is ready in your review queue.`,
+          url: getAppBaseUrl(),
+          tag: `stone-reminder-${pendingDoc.id}-${Date.now()}`,
+          postId: pendingDoc.id,
+        });
+      } catch (pushErr) {
+        console.error(`Failed sending reminder push for user ${uid}:`, pushErr);
+      }
+    }
+
     await appendUserLog(
       uid,
       'info',
-      `Auto-poll skipped — a post is already pending review. Rescheduled for: ${new Date(nextTime).toLocaleTimeString()}`
+      `Auto-poll skipped — '${pendingData.fileName || pendingDoc.id}' is already pending review.${pushResult.sent > 0 ? ` Reminder push sent to ${pushResult.sent} device(s).` : ''} Rescheduled for: ${new Date(nextTime).toLocaleTimeString()}`
     );
-    return { skipped: true, reason: 'pending_review' };
+    return { skipped: true, reason: 'pending_review', pushResult };
   }
 
   // Advance schedule immediately so concurrent ticks cannot re-trigger this cycle
@@ -769,9 +791,9 @@ async function pollDriveAndDraftForUser(
     try {
       pushResult = await sendWebPushToUser(uid, {
         title: 'New Post Ready for Review',
-        body: `"${selectedFile.name}" — 3 AI captions ready to review & publish.`,
+        body: `"${selectedFile.name}" — 3 captions ready to review & publish.`,
         url: getAppBaseUrl(),
-        tag: 'stone-content-review',
+        tag: `stone-content-${newPostId}`,
         postId: newPostId,
       });
     } catch (pushErr) {
@@ -1212,15 +1234,24 @@ export const scheduledDrivePoll = onSchedule(
       .where('isPollingActive', '==', true)
       .get();
 
+    console.log(`[SCHEDULER] Checking ${activeUsersSnap.size} active user(s) at ${new Date(now).toISOString()}`);
+
     for (const userDoc of activeUsersSnap.docs) {
       const uid = userDoc.id;
       const config = userDoc.data();
-      if (!config?.driveFolderId || !config?.nextPostTime || now < config.nextPostTime) {
+      if (!config?.driveFolderId || !config?.nextPostTime) {
+        console.log(`[SCHEDULER] Skipping ${uid}: missing driveFolderId or nextPostTime`);
+        continue;
+      }
+      if (now < config.nextPostTime) {
+        const minsLeft = Math.round((config.nextPostTime - now) / 60000);
+        console.log(`[SCHEDULER] Skipping ${uid}: ${minsLeft}m remaining until nextPostTime`);
         continue;
       }
 
       try {
-        await pollDriveAndDraftForUser(uid, config);
+        const result = await pollDriveAndDraftForUser(uid, config);
+        console.log(`[SCHEDULER] Completed ${uid}:`, JSON.stringify(result));
       } catch (err: any) {
         console.error(`Scheduled poll failed for user ${uid}:`, err);
         await appendUserLog(
